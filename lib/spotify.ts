@@ -1,4 +1,5 @@
 export type Track = {
+  id: string
   artists: string[]
   title: string
   durationMs: number
@@ -6,17 +7,30 @@ export type Track = {
 
 type SpotifyArtist = {name: string}
 type SpotifyTrackObject = {
+  id: string
   name: string
   artists: SpotifyArtist[]
   duration_ms: number
   is_local?: boolean
 }
-type SpotifyPlaylistItem = {track: SpotifyTrackObject | null}
-type SpotifyPlaylistTracksResponse = {
+type SpotifyPlaylistItem = {
+  // Spotify is mid-migration: items may have `track` (legacy) and/or `item` (new).
+  track?: SpotifyTrackObject | null
+  item?: SpotifyTrackObject | null
+  is_local?: boolean
+}
+type SpotifyPlaylistTracksPage = {
   items: SpotifyPlaylistItem[]
   next: string | null
+  total?: number
 }
 type SpotifyTracksResponse = {tracks: (SpotifyTrackObject | null)[]}
+
+export type PlaylistFetchResult = {
+  tracks: Track[]
+  truncated: boolean
+  total: number | null
+}
 
 let cachedToken: {value: string; expiresAt: number} | null = null
 
@@ -125,47 +139,69 @@ export function parseInput(raw: string): ParsedInput {
 
 function toTrack(t: SpotifyTrackObject): Track {
   return {
+    id: t.id,
     artists: t.artists.map((a) => a.name),
     title: t.name,
     durationMs: t.duration_ms,
   }
 }
 
-async function spotifyGet<T>(url: string, token: string): Promise<T> {
-  const res = await fetch(url, {
-    headers: {Authorization: `Bearer ${token}`},
-    cache: 'no-store',
-  })
-  if (!res.ok) {
-    const text = await res.text()
-    throw new Error(`Spotify API error (${res.status}): ${text}`)
+async function spotifyGet<T>(url: string, token: string, _context?: string): Promise<T> {
+  const maxRetries = 3
+  for (let attempt = 0; ; attempt++) {
+    const res = await fetch(url, {
+      headers: {Authorization: `Bearer ${token}`},
+      cache: 'no-store',
+    })
+    if (res.status === 429 && attempt < maxRetries) {
+      const retryAfterHeader = res.headers.get('Retry-After')
+      const retryAfterSec = Math.max(1, Number(retryAfterHeader ?? '1') || 1)
+      // Exponential backoff layered on Retry-After: 1×, 2×, 4× the server hint.
+      const waitMs = Math.min(retryAfterSec * 1000 * 2 ** attempt, 30_000)
+      console.warn(`[spotify] 429 — waiting ${waitMs}ms (attempt ${attempt + 1}/${maxRetries})`)
+      await new Promise((r) => setTimeout(r, waitMs))
+      continue
+    }
+    if (!res.ok) {
+      const text = await res.text()
+      console.error(`[spotify] ${res.status} ${url} → ${text}`)
+      throw new Error(`Spotify API ${res.status} — ${text}`)
+    }
+    return (await res.json()) as T
   }
-  return (await res.json()) as T
 }
 
-export async function fetchPlaylistTracks(playlistId: string): Promise<Track[]> {
-  const token = await getAccessToken()
-  const tracks: Track[] = []
-  const fields = 'items(track(name,duration_ms,is_local,artists(name))),next'
+// Use /v1/playlists/{id}/items — the non-deprecated successor to /tracks.
+// Each playlist item has either `track` (legacy) or `item` (new schema) or both;
+// read from whichever is present. No fields filter — response stays small enough.
+export async function fetchPlaylistTracks(
+  playlistId: string,
+  userToken: string,
+): Promise<PlaylistFetchResult> {
   let url:
     | string
-    | null = `https://api.spotify.com/v1/playlists/${playlistId}/tracks?fields=${encodeURIComponent(
-    fields,
-  )}&limit=100`
+    | null = `https://api.spotify.com/v1/playlists/${playlistId}/items?limit=100`
+
+  const tracks: Track[] = []
+  let total: number | null = null
 
   while (url) {
-    const page: SpotifyPlaylistTracksResponse = await spotifyGet(url, token)
+    const page: SpotifyPlaylistTracksPage = await spotifyGet(url, userToken, 'playlist')
+    if (total === null && typeof page.total === 'number') total = page.total
     for (const item of page.items) {
-      if (!item.track || item.track.is_local) continue
-      tracks.push(toTrack(item.track))
+      const trackData = item.track ?? item.item
+      if (!trackData) continue
+      if (item.is_local || trackData.is_local) continue
+      tracks.push(toTrack(trackData))
     }
     url = page.next
   }
-  return tracks
+
+  return {tracks, truncated: false, total}
 }
 
-export async function fetchTracksByIds(ids: string[]): Promise<Track[]> {
-  const token = await getAccessToken()
+export async function fetchTracksByIds(ids: string[], userToken?: string): Promise<Track[]> {
+  const token = userToken ?? (await getAccessToken())
   const tracks: Track[] = []
   // Spotify allows up to 50 IDs per request
   for (let i = 0; i < ids.length; i += 50) {

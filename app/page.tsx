@@ -1,9 +1,15 @@
 'use client'
 
-import {useState} from 'react'
+import {useEffect, useState} from 'react'
 
-type Row = {artistTitle: string; duration: string}
-type ConvertResponse = {count: number; rows: Row[]; tsv: string}
+type Row = {artistTitle: string; url: string; duration: string}
+type ConvertResponse = {
+  count: number
+  rows: Row[]
+  tsv: string
+  warning: string | null
+}
+type MeResponse = {loggedIn: boolean; displayName: string | null}
 
 export default function Home() {
   const [input, setInput] = useState('')
@@ -11,6 +17,33 @@ export default function Home() {
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<ConvertResponse | null>(null)
   const [copied, setCopied] = useState(false)
+  const [me, setMe] = useState<MeResponse | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    fetch('/api/me')
+      .then((r) => r.json() as Promise<MeResponse>)
+      .then((data) => {
+        if (!cancelled) setMe(data)
+      })
+      .catch(() => {
+        if (!cancelled) setMe({loggedIn: false, displayName: null})
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  useEffect(() => {
+    // Surface auth errors from /api/auth/spotify/callback?auth_error=…
+    const url = new URL(window.location.href)
+    const authError = url.searchParams.get('auth_error')
+    if (authError) {
+      setError(`Login failed: ${authError}`)
+      url.searchParams.delete('auth_error')
+      window.history.replaceState({}, '', url.toString())
+    }
+  }, [])
 
   async function handleConvert() {
     setLoading(true)
@@ -23,7 +56,7 @@ export default function Home() {
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({input}),
       })
-      const data = (await res.json()) as ConvertResponse | {error: string}
+      const data = (await res.json()) as ConvertResponse | {error: string; needsLogin?: boolean}
       if (!res.ok || 'error' in data) {
         const message = 'error' in data ? data.error : 'Request failed.'
         setError(message)
@@ -48,6 +81,11 @@ export default function Home() {
     }
   }
 
+  async function handleLogout() {
+    await fetch('/api/auth/spotify/logout', {method: 'POST'})
+    setMe({loggedIn: false, displayName: null})
+  }
+
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
       e.preventDefault()
@@ -57,10 +95,32 @@ export default function Home() {
 
   return (
     <main>
-      <h1>Spotify → Sheet converter</h1>
+      <header className='header'>
+        <h1>Spotify → Sheet converter</h1>
+        <div className='auth'>
+          {me === null ? (
+            <span className='muted'>…</span>
+          ) : me.loggedIn ? (
+            <>
+              <span className='muted'>
+                {me.displayName ? `Logged in as ${me.displayName}` : 'Logged in'}
+              </span>
+              <button className='secondary small' onClick={handleLogout}>
+                Log out
+              </button>
+            </>
+          ) : (
+            <a className='button primary small' href='/api/auth/spotify/login'>
+              Log in with Spotify
+            </a>
+          )}
+        </div>
+      </header>
+
       <p className='lead'>
-        Paste a Spotify playlist URL or one or more track URLs. Click <strong>Convert</strong>, then{' '}
-        <strong>Copy</strong> and paste into Google Sheets or Excel — each song becomes one row with{' '}
+        Two ways to use this: paste a Spotify <strong>playlist URL</strong> (requires Spotify login)
+        or paste one or more <strong>track URLs</strong> (no login needed). Click <strong>Convert</strong>,
+        then <strong>Copy</strong> and paste into Google Sheets or Excel — each song lands on its own row with{' '}
         <em>Artists - Title</em> in column 1 and <em>m:ss</em> duration in column 2.
       </p>
 
@@ -69,9 +129,10 @@ export default function Home() {
         onChange={(e) => setInput(e.target.value)}
         onKeyDown={handleKeyDown}
         placeholder={
-          'https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M\n' +
+          'A playlist URL (login required):\n' +
+          'https://open.spotify.com/playlist/<id>\n' +
           '\n' +
-          'or one URL per line / space-separated:\n' +
+          '— or one or more track URLs (no login needed):\n' +
           'https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC\n' +
           'https://open.spotify.com/track/7ouMYWpwJ422jRcDASZB7P'
         }
@@ -79,11 +140,7 @@ export default function Home() {
       <div className='hint'>Tip: ⌘/Ctrl + Enter to convert.</div>
 
       <div className='row'>
-        <button
-          className='primary'
-          onClick={handleConvert}
-          disabled={loading || !input.trim()}
-        >
+        <button className='primary' onClick={handleConvert} disabled={loading || !input.trim()}>
           {loading ? 'Converting…' : 'Convert'}
         </button>
         {result && (
@@ -97,6 +154,8 @@ export default function Home() {
       </div>
 
       {error && <div className='error'>{error}</div>}
+
+      {result?.warning && <div className='warning'>{result.warning}</div>}
 
       {result && result.rows.length > 0 && (
         <section className='results'>
@@ -114,7 +173,11 @@ export default function Home() {
             <tbody>
               {result.rows.map((r, i) => (
                 <tr key={i}>
-                  <td>{r.artistTitle}</td>
+                  <td>
+                    <a className='track-link' href={r.url} target='_blank' rel='noreferrer'>
+                      {r.artistTitle}
+                    </a>
+                  </td>
                   <td className='duration'>{r.duration}</td>
                 </tr>
               ))}
@@ -128,6 +191,14 @@ export default function Home() {
           No tracks found.
         </div>
       )}
+
+      <footer className='footer'>
+        Track metadata provided by{' '}
+        <a href='https://www.spotify.com' target='_blank' rel='noreferrer'>
+          Spotify
+        </a>
+        . This app is not affiliated with Spotify.
+      </footer>
     </main>
   )
 }

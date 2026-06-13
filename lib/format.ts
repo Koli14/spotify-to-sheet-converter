@@ -8,17 +8,36 @@ export function formatDuration(ms: number): string {
 }
 
 export function formatArtistTitle(track: Track): string {
-  const artists = track.artists.join(', ')
-  return `${artists} - ${track.title}`
+  return `${track.artists.join(', ')} - ${track.title}`
 }
 
-// Tab-separated values, newline-separated rows.
-// Google Sheets / Excel pastes this directly into separate columns + rows.
-// Sanitize internal tabs and newlines so they don't break the layout.
-export function toTsv(tracks: Track[]): string {
+export function trackUrl(track: Track, playlistId: string | null): string {
+  if (playlistId) {
+    // Open the playlist with the track highlighted (Spotify's deep-link form).
+    return `https://open.spotify.com/playlist/${playlistId}?highlight=${encodeURIComponent(
+      `spotify:track:${track.id}`,
+    )}`
+  }
+  return `https://open.spotify.com/track/${track.id}`
+}
+
+// Escape a string for embedding inside a Sheets/Excel HYPERLINK formula:
+// quotes are doubled. Tabs/newlines would break the TSV row layout — replace.
+function escapeForFormula(s: string): string {
+  return s.replace(/[\t\r\n]+/g, ' ').replace(/"/g, '""')
+}
+
+export function hyperlinkFormula(url: string, displayText: string): string {
+  return `=HYPERLINK("${escapeForFormula(url)}","${escapeForFormula(displayText)}")`
+}
+
+// TSV: tab-separated, newline-separated. Google Sheets / Excel paste this
+// directly into separate columns + rows, and parse the =HYPERLINK formula
+// in column 1 as a clickable link.
+export function toTsv(tracks: Track[], playlistId: string | null): string {
   return tracks
     .map((t) => {
-      const col1 = formatArtistTitle(t).replace(/[\t\r\n]+/g, ' ')
+      const col1 = hyperlinkFormula(trackUrl(t, playlistId), formatArtistTitle(t))
       const col2 = formatDuration(t.durationMs)
       return `${col1}\t${col2}`
     })

@@ -40,7 +40,35 @@ main {
 
 h1 {
   font-size: 28px;
-  margin: 0 0 8px;
+  margin: 0;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+
+.auth {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 14px;
+}
+
+a.button {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+}
+
+button.small,
+a.button.small {
+  padding: 6px 12px;
+  font-size: 13px;
 }
 
 p.lead {
@@ -128,6 +156,16 @@ button.secondary:not(:disabled):hover {
   white-space: pre-wrap;
 }
 
+.warning {
+  margin-top: 12px;
+  padding: 10px 14px;
+  background: rgba(255, 200, 60, 0.08);
+  border: 1px solid rgba(255, 200, 60, 0.3);
+  color: #f3c560;
+  border-radius: 8px;
+  font-size: 14px;
+}
+
 .results {
   margin-top: 32px;
 }
@@ -182,6 +220,16 @@ td.duration {
   color: var(--muted);
 }
 
+a.track-link {
+  color: var(--text);
+  text-decoration: none;
+}
+
+a.track-link:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
 .copied {
   color: var(--accent);
   font-size: 13px;
@@ -192,4 +240,16 @@ td.duration {
   margin-top: 6px;
   color: var(--muted);
   font-size: 12px;
+}
+
+.footer {
+  margin-top: 64px;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+.footer a {
+  color: var(--muted);
+  text-decoration: underline;
 }
